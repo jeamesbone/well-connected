@@ -194,11 +194,11 @@ async function loadWordsForDate(date) {
 function normalizeToGrid(words) {
     // Take first 16 words, or pad with placeholders
     const tiles = words.slice(0, 16);
-    
+
     while (tiles.length < 16) {
         tiles.push(`WORD ${tiles.length + 1}`);
     }
-    
+
     return tiles.map((word, index) => ({
         id: index,
         word: word,
@@ -210,7 +210,7 @@ function normalizeToGrid(words) {
 
 function renderGrid() {
     elements.tileGrid.innerHTML = '';
-    
+
     state.tiles.forEach((tile, index) => {
         if (tile === null) {
             // Empty slot in grid
@@ -227,19 +227,19 @@ function renderGrid() {
             elements.tileGrid.appendChild(tileEl);
         }
     });
-    
+
     renderScratchpad();
-    
+
     // Fit text to tiles after DOM update
     requestAnimationFrame(fitAllTileText);
-    
+
     saveState();
 }
 
 function createTileElement(tile, index, source) {
     const tileEl = document.createElement('div');
     tileEl.className = 'tile';
-    
+
     // Create inner span for text (allows measuring and scaling)
     const textSpan = document.createElement('span');
     textSpan.className = 'tile-text';
@@ -248,42 +248,47 @@ function createTileElement(tile, index, source) {
     tileEl.dataset.index = index;
     tileEl.dataset.source = source;
     tileEl.draggable = true;
-    
+
     if (tile.draftColor) {
         tileEl.dataset.draftColor = tile.draftColor;
     }
-    
+
     // Check if tile is selected
     const key = `${source}:${index}`;
     if (state.selectedTiles.has(key)) {
         tileEl.classList.add('selected');
     }
-    
+
     // Drag events for reordering
     tileEl.addEventListener('dragstart', handleDragStart);
     tileEl.addEventListener('dragend', handleDragEnd);
     tileEl.addEventListener('dragover', handleDragOver);
     tileEl.addEventListener('dragleave', handleDragLeave);
     tileEl.addEventListener('drop', handleDrop);
-    
+
     // Click for tile selection
     tileEl.addEventListener('click', handleTileClick);
-    
+
+    // Long press for definitions (desktop: mouse hold)
+    tileEl.addEventListener('mousedown', handleTilePressStart);
+    tileEl.addEventListener('mouseup', handleTilePressEnd);
+    tileEl.addEventListener('mouseleave', handleTilePressCancel);
+
     // Touch drag and drop (mobile)
     tileEl.addEventListener('touchstart', handleTouchDragStart, { passive: false });
     tileEl.addEventListener('touchmove', handleTouchDragMove, { passive: false });
     tileEl.addEventListener('touchend', handleTouchDragEnd);
     tileEl.addEventListener('touchcancel', handleTouchDragEnd);
-    
+
     return tileEl;
 }
 
 function renderScratchpad() {
     const slots = elements.scratchpad.querySelectorAll('.scratchpad-slot');
-    
+
     slots.forEach((slot, index) => {
         slot.innerHTML = '';
-        
+
         const tile = state.scratchpad[index];
         if (tile) {
             const tileEl = createTileElement(tile, index, 'scratchpad');
@@ -306,23 +311,23 @@ function fitAllTileText() {
 function fitTileText(tile) {
     const textSpan = tile.querySelector('.tile-text');
     if (!textSpan) return;
-    
+
     // Reset any previous scaling to measure true size
     textSpan.style.transform = 'none';
-    
+
     // Get computed padding
     const styles = getComputedStyle(tile);
     const paddingX = parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
     const paddingY = parseFloat(styles.paddingTop) + parseFloat(styles.paddingBottom);
-    
+
     const availableWidth = tile.clientWidth - paddingX;
     const availableHeight = tile.clientHeight - paddingY;
-    
+
     // scrollWidth detects horizontal overflow from long non-wrapping words
     const scaleX = availableWidth / textSpan.scrollWidth;
     const scaleY = (availableHeight - 4) / textSpan.offsetHeight;
     const scale = Math.min(scaleX, scaleY, 1); // Never scale up, only down
-    
+
     if (scale < 0.99) {
         textSpan.style.transform = `scale(${scale})`;
     } else {
@@ -337,17 +342,17 @@ let dragStyleTimeout = null;
 function handleDragStart(e) {
     // Cancel any pending long press
     handleTilePressCancel();
-    
+
     state.draggedTile = e.target;
     state.draggedSource = e.target.dataset.source;
-    
+
     // Delay adding dragging class to avoid flicker on click
     dragStyleTimeout = setTimeout(() => {
         if (state.draggedTile) {
             state.draggedTile.classList.add('dragging');
         }
     }, 50);
-    
+
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('application/json', JSON.stringify({
         index: parseInt(e.target.dataset.index),
@@ -364,7 +369,7 @@ function handleDragEnd(e) {
     e.target.classList.remove('dragging');
     state.draggedTile = null;
     state.draggedSource = null;
-    
+
     // Remove all drag-over states
     document.querySelectorAll('.drag-over').forEach(el => {
         el.classList.remove('drag-over');
@@ -374,7 +379,7 @@ function handleDragEnd(e) {
 function handleDragOver(e) {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    
+
     const target = e.target.closest('.tile, .tile-empty, .scratchpad-slot');
     if (target && target !== state.draggedTile) {
         target.classList.add('drag-over');
@@ -387,21 +392,21 @@ function handleDragLeave(e) {
 
 function handleDrop(e) {
     e.preventDefault();
-    
+
     // Find the drop target
     let target = e.target.closest('.tile, .tile-empty, .scratchpad-slot');
     if (!target) return;
-    
+
     target.classList.remove('drag-over');
-    
+
     // Get source info
     const data = JSON.parse(e.dataTransfer.getData('application/json'));
     const fromIndex = data.index;
     const fromSource = data.source;
-    
+
     // Determine target info
     let toIndex, toSource;
-    
+
     if (target.classList.contains('scratchpad-slot')) {
         toIndex = parseInt(target.dataset.slot);
         toSource = 'scratchpad';
@@ -409,24 +414,24 @@ function handleDrop(e) {
         toIndex = parseInt(target.dataset.index);
         toSource = target.dataset.source;
     }
-    
+
     // Don't drop on self
     if (fromSource === toSource && fromIndex === toIndex) return;
-    
+
     // Get the tiles
     const fromTile = fromSource === 'grid' ? state.tiles[fromIndex] : state.scratchpad[fromIndex];
     const toTile = toSource === 'grid' ? state.tiles[toIndex] : state.scratchpad[toIndex];
-    
+
     // Update selection to follow the tiles
     const fromKey = `${fromSource}:${fromIndex}`;
     const toKey = `${toSource}:${toIndex}`;
     const fromWasSelected = state.selectedTiles.has(fromKey);
     const toWasSelected = state.selectedTiles.has(toKey);
-    
+
     // Remove old keys
     state.selectedTiles.delete(fromKey);
     state.selectedTiles.delete(toKey);
-    
+
     // Add new keys based on where the tiles moved to
     if (fromWasSelected) {
         state.selectedTiles.add(toKey);
@@ -434,20 +439,20 @@ function handleDrop(e) {
     if (toWasSelected) {
         state.selectedTiles.add(fromKey);
     }
-    
+
     // Swap or move
     if (fromSource === 'grid') {
         state.tiles[fromIndex] = toTile;
     } else {
         state.scratchpad[fromIndex] = toTile;
     }
-    
+
     if (toSource === 'grid') {
         state.tiles[toIndex] = fromTile;
     } else {
         state.scratchpad[toIndex] = fromTile;
     }
-    
+
     renderGrid();
 }
 
@@ -471,10 +476,10 @@ let touchDragState = {
 function handleTouchDragStart(e) {
     const tile = e.target.closest('.tile:not(.tile-empty)');
     if (!tile) return;
-    
+
     const touch = e.touches[0];
     const rect = tile.getBoundingClientRect();
-    
+
     // Just record the start position - don't start dragging yet
     touchDragState = {
         pending: true,
@@ -488,22 +493,26 @@ function handleTouchDragStart(e) {
         offsetX: touch.clientX - rect.left,
         offsetY: touch.clientY - rect.top
     };
-    
+
+    // Start the long-press timer alongside the drag-pending state;
+    // movement past DRAG_THRESHOLD (startActualDrag) cancels it.
+    handleTilePressStart(e);
+
     // Don't prevent default here - allow click to work for taps
 }
 
 function startActualDrag() {
     if (!touchDragState.element) return;
-    
+
     // Cancel long press timer
     handleTilePressCancel();
-    
+
     touchDragState.dragging = true;
     touchDragState.pending = false;
-    
+
     const tile = touchDragState.element;
     const rect = tile.getBoundingClientRect();
-    
+
     // Create a visual clone for dragging
     const clone = tile.cloneNode(true);
     clone.classList.add('touch-drag-clone');
@@ -513,42 +522,42 @@ function startActualDrag() {
     clone.style.top = rect.top + 'px';
     document.body.appendChild(clone);
     touchDragState.clone = clone;
-    
+
     tile.classList.add('dragging');
 }
 
 function handleTouchDragMove(e) {
     if (!touchDragState.pending && !touchDragState.dragging) return;
-    
+
     const touch = e.touches[0];
-    
+
     // Check if we should start dragging (movement threshold)
     if (touchDragState.pending && !touchDragState.dragging) {
         const dx = touch.clientX - touchDragState.startX;
         const dy = touch.clientY - touchDragState.startY;
         const distance = Math.sqrt(dx * dx + dy * dy);
-        
+
         if (distance >= DRAG_THRESHOLD) {
             startActualDrag();
         } else {
             return; // Not moved enough yet
         }
     }
-    
+
     if (!touchDragState.clone) return;
-    
+
     // Move the clone
     touchDragState.clone.style.left = (touch.clientX - touchDragState.offsetX) + 'px';
     touchDragState.clone.style.top = (touch.clientY - touchDragState.offsetY) + 'px';
-    
+
     // Find element under touch point
     touchDragState.clone.style.pointerEvents = 'none';
     const elementBelow = document.elementFromPoint(touch.clientX, touch.clientY);
     touchDragState.clone.style.pointerEvents = '';
-    
+
     // Clear previous drag-over states
     document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
-    
+
     // Highlight drop target
     if (elementBelow) {
         const dropTarget = elementBelow.closest('.tile, .tile-empty, .scratchpad-slot');
@@ -556,27 +565,30 @@ function handleTouchDragMove(e) {
             dropTarget.classList.add('drag-over');
         }
     }
-    
+
     e.preventDefault();
 }
 
 function handleTouchDragEnd(e) {
+    // Always stop the long-press timer on release
+    handleTilePressEnd(e);
+
     // If it was just a pending touch (tap), allow click to happen
     if (touchDragState.pending && !touchDragState.dragging) {
         touchDragState.pending = false;
         touchDragState.element = null;
         return; // Let the click event fire
     }
-    
+
     if (!touchDragState.dragging) return;
-    
+
     // Find drop target
     const touch = e.changedTouches[0];
     if (touchDragState.clone) {
         touchDragState.clone.style.pointerEvents = 'none';
     }
     const elementBelow = document.elementFromPoint(touch.clientX, touch.clientY);
-    
+
     // Clean up
     if (touchDragState.clone) {
         touchDragState.clone.remove();
@@ -585,7 +597,7 @@ function handleTouchDragEnd(e) {
         touchDragState.element.classList.remove('dragging');
     }
     document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
-    
+
     // Handle drop
     if (elementBelow) {
         const dropTarget = elementBelow.closest('.tile, .tile-empty, .scratchpad-slot');
@@ -597,7 +609,7 @@ function handleTouchDragEnd(e) {
             );
         }
     }
-    
+
     touchDragState.pending = false;
     touchDragState.dragging = false;
     touchDragState.element = null;
@@ -606,7 +618,7 @@ function handleTouchDragEnd(e) {
 
 function performSwap(fromSource, fromIndex, targetElement) {
     let toIndex, toSource;
-    
+
     if (targetElement.classList.contains('scratchpad-slot')) {
         toIndex = parseInt(targetElement.dataset.slot);
         toSource = 'scratchpad';
@@ -614,24 +626,24 @@ function performSwap(fromSource, fromIndex, targetElement) {
         toIndex = parseInt(targetElement.dataset.index);
         toSource = targetElement.dataset.source;
     }
-    
+
     // Don't drop on self
     if (fromSource === toSource && fromIndex === toIndex) return;
-    
+
     // Get the tiles
     const fromTile = fromSource === 'grid' ? state.tiles[fromIndex] : state.scratchpad[fromIndex];
     const toTile = toSource === 'grid' ? state.tiles[toIndex] : state.scratchpad[toIndex];
-    
+
     // Update selection to follow the tiles
     const fromKey = `${fromSource}:${fromIndex}`;
     const toKey = `${toSource}:${toIndex}`;
     const fromWasSelected = state.selectedTiles.has(fromKey);
     const toWasSelected = state.selectedTiles.has(toKey);
-    
+
     // Remove old keys
     state.selectedTiles.delete(fromKey);
     state.selectedTiles.delete(toKey);
-    
+
     // Add new keys based on where the tiles moved to
     if (fromWasSelected) {
         state.selectedTiles.add(toKey);
@@ -639,20 +651,20 @@ function performSwap(fromSource, fromIndex, targetElement) {
     if (toWasSelected) {
         state.selectedTiles.add(fromKey);
     }
-    
+
     // Swap or move
     if (fromSource === 'grid') {
         state.tiles[fromIndex] = toTile;
     } else {
         state.scratchpad[fromIndex] = toTile;
     }
-    
+
     if (toSource === 'grid') {
         state.tiles[toIndex] = fromTile;
     } else {
         state.scratchpad[toIndex] = fromTile;
     }
-    
+
     renderGrid();
 }
 
@@ -660,13 +672,13 @@ function performSwap(fromSource, fromIndex, targetElement) {
 
 function setupScratchpad() {
     const slots = elements.scratchpad.querySelectorAll('.scratchpad-slot');
-    
+
     slots.forEach(slot => {
         slot.addEventListener('dragover', handleDragOver);
         slot.addEventListener('dragleave', handleDragLeave);
         slot.addEventListener('drop', handleDrop);
     });
-    
+
     // Send back button - return all scratchpad tiles to empty grid slots
     const sendBackBtn = document.getElementById('sendBackBtn');
     sendBackBtn.addEventListener('click', sendScratchpadBack);
@@ -680,26 +692,26 @@ function sendScratchpadBack() {
             emptySlots.push(index);
         }
     });
-    
+
     // Move scratchpad tiles to empty grid slots
     let emptyIndex = 0;
     for (let i = 0; i < state.scratchpad.length; i++) {
         if (state.scratchpad[i] && emptyIndex < emptySlots.length) {
             const fromKey = `scratchpad:${i}`;
             const toKey = `grid:${emptySlots[emptyIndex]}`;
-            
+
             // Update selection if this tile was selected
             if (state.selectedTiles.has(fromKey)) {
                 state.selectedTiles.delete(fromKey);
                 state.selectedTiles.add(toKey);
             }
-            
+
             state.tiles[emptySlots[emptyIndex]] = state.scratchpad[i];
             state.scratchpad[i] = null;
             emptyIndex++;
         }
     }
-    
+
     renderGrid();
 }
 
@@ -709,10 +721,10 @@ function setupColorPalette() {
     elements.colorBtns.forEach(btn => {
         btn.addEventListener('click', () => {
             const color = btn.dataset.color;
-            
+
             // Apply color to all selected tiles
             if (state.selectedTiles.size === 0) return;
-            
+
             // Check if all selected tiles already have this color (for toggle behavior)
             let allSameColor = true;
             for (const key of state.selectedTiles) {
@@ -723,7 +735,7 @@ function setupColorPalette() {
                     break;
                 }
             }
-            
+
             // Apply or clear the color
             for (const key of state.selectedTiles) {
                 const [source, index] = key.split(':');
@@ -736,7 +748,7 @@ function setupColorPalette() {
                     }
                 }
             }
-            
+
             // Keep selection after applying color
             renderGrid();
         });
@@ -744,13 +756,19 @@ function setupColorPalette() {
 }
 
 function handleTileClick(e) {
+    // Suppress the click that follows a long press (definition already shown)
+    if (longPressTriggered) {
+        longPressTriggered = false;
+        return;
+    }
+
     const tileEl = e.target.closest('.tile');
     if (!tileEl || tileEl.classList.contains('tile-empty')) return;
-    
+
     const source = tileEl.dataset.source;
     const index = parseInt(tileEl.dataset.index);
     const key = `${source}:${index}`;
-    
+
     // Toggle selection
     if (state.selectedTiles.has(key)) {
         state.selectedTiles.delete(key);
@@ -770,13 +788,13 @@ function handleTilePressStart(e) {
     longPressTriggered = false;
     const target = e.target.closest('.tile');
     if (!target || target.classList.contains('tile-empty')) return;
-    
+
     const source = target.dataset.source;
     const index = parseInt(target.dataset.index);
     const tile = source === 'grid' ? state.tiles[index] : state.scratchpad[index];
-    
+
     if (!tile) return;
-    
+
     longPressTimer = setTimeout(() => {
         longPressTriggered = true;
         showDefinition(tile.word);
@@ -810,27 +828,27 @@ function setupShuffleButton() {
                 if (tile) selectedTileObjects.add(tile);
             }
         }
-        
+
         // Remove grid selections (scratchpad stays the same)
         for (const key of [...state.selectedTiles]) {
             if (key.startsWith('grid:')) {
                 state.selectedTiles.delete(key);
             }
         }
-        
+
         // Fisher-Yates shuffle
         for (let i = state.tiles.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
             [state.tiles[i], state.tiles[j]] = [state.tiles[j], state.tiles[i]];
         }
-        
+
         // Re-add selections at new positions
         state.tiles.forEach((tile, index) => {
             if (tile && selectedTileObjects.has(tile)) {
                 state.selectedTiles.add(`grid:${index}`);
             }
         });
-        
+
         renderGrid();
     });
 }
@@ -839,13 +857,13 @@ function setupShuffleButton() {
 
 function setupModal() {
     elements.modalClose.addEventListener('click', closeModal);
-    
+
     elements.modal.addEventListener('click', (e) => {
         if (e.target === elements.modal) {
             closeModal();
         }
     });
-    
+
     // Close on Escape
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -863,9 +881,9 @@ function setupHelpModal() {
     elements.helpBtn.addEventListener('click', () => {
         elements.helpModal.hidden = false;
     });
-    
+
     elements.helpModalClose.addEventListener('click', closeHelpModal);
-    
+
     elements.helpModal.addEventListener('click', (e) => {
         if (e.target === elements.helpModal) {
             closeHelpModal();
@@ -882,18 +900,18 @@ async function showDefinition(word) {
     elements.modal.hidden = false;
     elements.modalWord.textContent = word.toLowerCase();
     elements.modalDefinition.innerHTML = '<div class="loading">Loading definition...</div>';
-    
+
     try {
         // Use the free Dictionary API
         const response = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${word.toLowerCase()}`);
-        
+
         if (!response.ok) {
             throw new Error('Word not found');
         }
-        
+
         const data = await response.json();
         displayDefinitions(data[0]);
-        
+
     } catch (error) {
         elements.modalDefinition.innerHTML = `
             <div class="error">
@@ -908,17 +926,17 @@ async function showDefinition(word) {
 
 function displayDefinitions(entry) {
     let html = '';
-    
+
     // Phonetic
     if (entry.phonetic) {
         html += `<p style="color: var(--text-muted); margin-bottom: 1rem; font-family: var(--font-mono);">${entry.phonetic}</p>`;
     }
-    
+
     // Meanings
     entry.meanings.forEach(meaning => {
         html += '<div class="definition-item">';
         html += `<p class="part-of-speech">${meaning.partOfSpeech}</p>`;
-        
+
         // Show up to 3 definitions per part of speech
         meaning.definitions.slice(0, 3).forEach((def, i) => {
             html += `<p class="meaning">${i + 1}. ${def.definition}</p>`;
@@ -926,10 +944,10 @@ function displayDefinitions(entry) {
                 html += `<p style="color: var(--text-muted); font-style: italic; margin-left: 1rem; margin-top: 0.25rem;">"${def.example}"</p>`;
             }
         });
-        
+
         html += '</div>';
     });
-    
+
     elements.modalDefinition.innerHTML = html;
 }
 
@@ -943,4 +961,3 @@ window.addEventListener('resize', () => {
     clearTimeout(resizeTimeout);
     resizeTimeout = setTimeout(fitAllTileText, 100);
 });
-

@@ -48,6 +48,8 @@ build/
 # Cache
 .cache/
 .parcel-cache/
+__pycache__/
+*.pyc
 .next/
 .nuxt/
 out/
