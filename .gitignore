@@ -80,3 +80,6 @@ __pycache__/
 
 # Scraper failure diagnostics (uploaded as a CI artifact, not committed)
 debug/
+
+# Cloudflare deploys
+.wrangler/

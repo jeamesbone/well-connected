@@ -935,6 +935,26 @@ function displayDefinitions(entry) {
 
 // ==================== Start App ====================
 
+// One-time move from the old address (jeamesbone.github.io/well-connected):
+// its stub page hands saved puzzles over as #import=<json>. A key that already
+// exists here is never replaced, so a crafted link cannot overwrite progress
+// made at this address.
+function importSave() {
+    try {
+        const handed = /^#import=(.{1,400000})$/.exec(location.hash);
+        if (!handed) return;
+        history.replaceState(null, '', location.pathname);
+        const moved = JSON.parse(decodeURIComponent(handed[1]));
+        for (const key of Object.keys(moved)) {
+            if (!/^wellconnected_\d{4}-\d{2}-\d{2}$/.test(key) || typeof moved[key] !== 'string') continue;
+            if (localStorage.getItem(key) === null) localStorage.setItem(key, moved[key]);
+        }
+    } catch (e) {
+        // No link, a bad link or no storage: nothing to import.
+    }
+}
+
+importSave();
 init();
 
 // Refit text on window resize

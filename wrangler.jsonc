@@ -1,0 +1,10 @@
+// Well Connected is an assets-only Worker: Cloudflare serves ./dist, there is no script and no origin.
+{
+  "name": "well-connected",
+  "compatibility_date": "2026-12-17",
+  "assets": { "directory": "./dist" },
+  "routes": [{ "pattern": "well-connected.boneski.dev", "custom_domain": true }],
+  // The custom domain is the only address.
+  "workers_dev": false,
+  "preview_urls": false
+}
