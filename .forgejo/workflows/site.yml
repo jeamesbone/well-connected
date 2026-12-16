@@ -1,0 +1,134 @@
+name: Scrape and deploy
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Primary: 12:10 UTC is 00:10 in UTC+12, a 10-minute buffer after the
+    # puzzle rolls over in a first-to-roll-over zone. (TZ_EARLIEST in scrape.py
+    # is "Etc/GMT-12", which is UTC+12 -- the sign inversion is deliberate.)
+    - cron: '10 12 * * *'
+    # Retry, 12 hours later. Every instant in [12:00 UTC, 12:00 UTC next day)
+    # maps to the same archive date, so this writes the same file the primary
+    # would have. It no-ops when the primary already succeeded.
+    - cron: '10 0 * * *'
+  workflow_dispatch:
+    inputs:
+      rescrape:
+        description: Scrape even if today's puzzle is already archived
+        type: boolean
+        default: false
+
+# Scrapes and deploys finish in order; a newer run never cancels one in progress.
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+jobs:
+  scrape:
+    # A push only deploys. Scheduled and manual runs scrape first.
+    if: github.event_name != 'push'
+    # Its own runner user: the browser that opens nytimes.com never shares a
+    # user with the job that holds the Cloudflare token.
+    runs-on: well-connected-scrape
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: https://github.com/astral-sh/setup-uv@v5
+      - run: uv sync
+      - name: Run scraper
+        env:
+          RESCRAPE: ${{ inputs.rescrape }}
+        run: |
+          if [ "$RESCRAPE" = "true" ]; then
+            uv run python -c 'from scrape import scrape_words; scrape_words()'
+          else
+            uv run python main.py
+          fi
+
+      # The page is the only thing that can explain a failed scrape. Keep it.
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scrape-failure-${{ github.run_number }}
+          path: debug/
+          if-no-files-found: warn
+          retention-days: 14
+
+      # The automatic token can push, but its pushes start no workflows: the
+      # deploy job below publishes the new file instead.
+      - name: Commit words file
+        run: |
+          git config user.name "Well Connected scraper"
+          git config user.email "scraper@well-connected.invalid"
+          git add archive/
+
+          if git diff --staged --quiet; then
+            echo "Archive unchanged -- nothing to commit."
+            exit 0
+          fi
+
+          DATE=$(basename "$(git diff --staged --name-only | head -1)" .json)
+          git commit -m "chore: add connections words for $DATE"
+
+          # The checkout can be behind by the time we push. Rebase onto
+          # whatever landed and retry rather than dropping the scrape.
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "Pushed $DATE on attempt $attempt."
+              exit 0
+            fi
+            echo "Push rejected (attempt $attempt); rebasing onto origin/main."
+            git pull --rebase origin main
+          done
+
+          echo "Could not push $DATE after 3 attempts." >&2
+          exit 1
+
+  deploy:
+    needs: scrape
+    # Runs after a scrape that passed, and on a push, where scrape is skipped.
+    if: ${{ !cancelled() && needs.scrape.result != 'failure' }}
+    # The public-pages runner serves only site deploys; other repositories' jobs never share its user.
+    runs-on: public-pages
+    timeout-minutes: 10
+    steps:
+      # main, not the triggering commit, so a file the scrape just pushed is included.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Save handover
+        run: node tools/test-handover.js
+
+      # Only the files listed here are published.
+      - name: Assemble the site
+        run: |
+          mkdir -p dist
+          cp index.html styles.css app.js dist/
+          cp -r archive dist/
+          git rev-parse HEAD > dist/commit.txt
+
+      - run: npm ci --ignore-scripts
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: npx wrangler deploy
+
+      # Resolve through Cloudflare directly: a local resolver that was asked
+      # before the hostname existed caches that miss for half an hour.
+      - name: Live site serves this commit
+        run: |
+          want=$(cat dist/commit.txt)
+          for attempt in $(seq 1 12); do
+            live=$(curl -fsS --doh-url https://cloudflare-dns.com/dns-query "https://well-connected.boneski.dev/commit.txt" || true)
+            if [ "$live" = "$want" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "well-connected.boneski.dev serves '${live}', expected ${want}" >&2
+          exit 1

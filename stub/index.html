@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Well Connected has moved</title>
+    <link rel="canonical" href="https://well-connected.boneski.dev/">
+    <style>
+        body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; }
+    </style>
+</head>
+<body>
+    <h1>Well Connected has moved</h1>
+    <p>It now lives at <a id="go" href="https://well-connected.boneski.dev/">well-connected.boneski.dev</a>. Taking you there with your saved puzzles.</p>
+    <script>
+        // Saves live in this origin's localStorage, which the new address cannot
+        // read, so they travel in the link. Newest days first, until the link
+        // would get too long for some browsers; the oldest days are dropped.
+        (function () {
+            var target = 'https://well-connected.boneski.dev/';
+            try {
+                var keys = [];
+                for (var i = 0; i < localStorage.length; i++) {
+                    var key = localStorage.key(i);
+                    if (/^wellconnected_\d{4}-\d{2}-\d{2}$/.test(key)) keys.push(key);
+                }
+                keys.sort().reverse();
+                var moved = {};
+                var link = '';
+                for (var j = 0; j < keys.length; j++) {
+                    moved[keys[j]] = localStorage.getItem(keys[j]);
+                    var next = encodeURIComponent(JSON.stringify(moved));
+                    if (next.length > 300000) break;
+                    link = next;
+                }
+                if (link && link !== '%7B%7D') target += '#import=' + link;
+            } catch (e) {
+                // No storage: go without saves.
+            }
+            document.getElementById('go').href = target;
+            location.replace(target);
+        })();
+    </script>
+</body>
+</html>
